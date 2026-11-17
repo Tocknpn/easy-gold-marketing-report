@@ -155,7 +155,7 @@ export function PdfDailyPerformancePage({
 
         {/* 30-Day Trend Chart */}
         <div className="flex-1 min-h-[115px] w-full pt-1.5">
-          <TrendChart series={[{ name: 'New Register', color: TEAL, points: series.nc.points, area: true }]} />
+          <TrendChart series={[{ name: 'New Register', color: TEAL, points: series.nc.points, area: true, trend: 'focus' }]} />
         </div>
       </div>
 
@@ -215,8 +215,8 @@ export function PdfDailyPerformancePage({
             <TrendChart
               legend
               series={[
-                { name: 'Buy', color: BRAND, points: series.buy.points, area: true },
-                { name: 'Sell', color: GOLD, points: series.sell.points },
+                { name: 'Buy', color: BRAND, points: series.buy.points, area: true, trend: true },
+                { name: 'Sell', color: GOLD, points: series.sell.points, trend: true },
               ]}
             />
           </div>

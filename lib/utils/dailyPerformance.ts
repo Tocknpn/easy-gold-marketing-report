@@ -53,6 +53,34 @@ export function buildSeries(map: DailyMap, asOf: string, key: DailyMetricKey, da
   return out;
 }
 
+/**
+ * Least-squares linear trend, same as Excel's "Linear" trendline.
+ * x = position in the series (one step per calendar day), so days without data
+ * are skipped but keep their place on the time axis.
+ * Returns the fitted value at the first and last index, or null if fewer than 2 points have data.
+ */
+export function linearTrend(points: SeriesPoint[]): { start: number; end: number; slope: number } | null {
+  let n = 0;
+  let sx = 0;
+  let sy = 0;
+  let sxx = 0;
+  let sxy = 0;
+  points.forEach((p, i) => {
+    if (p.value === null) return;
+    n++;
+    sx += i;
+    sy += p.value;
+    sxx += i * i;
+    sxy += i * p.value;
+  });
+  if (n < 2) return null;
+  const denom = n * sxx - sx * sx;
+  if (denom === 0) return null;
+  const slope = (n * sxy - sx * sy) / denom;
+  const intercept = (sy - slope * sx) / n;
+  return { start: intercept, end: intercept + slope * (points.length - 1), slope };
+}
+
 function average(values: Array<number | null>): number | null {
   const nums = values.filter((v): v is number => v !== null);
   if (nums.length === 0) return null;

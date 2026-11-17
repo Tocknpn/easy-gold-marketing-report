@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { SeriesPoint, fmtInt, formatShortDate } from '@/lib/utils/dailyPerformance';
+import { SeriesPoint, fmtInt, formatShortDate, linearTrend } from '@/lib/utils/dailyPerformance';
 
 export const BRAND = '#0c53ac';
 export const GOLD = '#e5a812';
@@ -12,6 +12,17 @@ export interface ChartSeries {
   points: SeriesPoint[];
   /** Fill a soft gradient under the line */
   area?: boolean;
+  /** Dashed linear trendline (Excel "Linear"). 'focus' draws it bolder and darker. */
+  trend?: boolean | 'focus';
+}
+
+/** Darken a #rrggbb color by mixing it toward black. */
+function darken(hex: string, amount = 0.3): string {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex);
+  if (!m) return hex;
+  const num = parseInt(m[1], 16);
+  const ch = (shift: number) => Math.round(((num >> shift) & 255) * (1 - amount));
+  return `#${[16, 8, 0].map((s) => ch(s).toString(16).padStart(2, '0')).join('')}`;
 }
 
 function useSize<T extends HTMLElement>() {
@@ -120,7 +131,11 @@ export function TrendChart({ series, legend = false }: { series: ChartSeries[]; 
     return `${curve} L ${last.x.toFixed(1)},${y(0).toFixed(1)} L ${first.x.toFixed(1)},${y(0).toFixed(1)} Z`;
   };
 
-  const labelEvery = n > 20 ? 5 : n > 10 ? 2 : 1;
+  // about 6 date labels whatever the range (30 days -> every 5, 60 -> 10, 90 -> 15)
+  const labelEvery = n > 10 ? Math.max(2, Math.ceil((n - 1) / 6)) : 1;
+  const showDots = n <= 31;
+
+  const trends = useMemo(() => series.map((s) => (s.trend ? linearTrend(s.points) : null)), [series]);
   const activeIdx = hover; // only active when user hovers
 
   const onMove = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -163,6 +178,9 @@ export function TrendChart({ series, legend = false }: { series: ChartSeries[]; 
                   <stop offset="100%" stopColor={s.color} stopOpacity="0.02" />
                 </linearGradient>
               ))}
+              <clipPath id={`${uid}-plot`}>
+                <rect x={padL} y={padT} width={innerW} height={innerH} />
+              </clipPath>
             </defs>
 
             {/* grid + y labels */}
@@ -193,6 +211,29 @@ export function TrendChart({ series, legend = false }: { series: ChartSeries[]; 
             {series.map((s, si) =>
               s.area ? <path key={`a${si}`} d={areaFor(s)} fill={`url(#${uid}-g${si})`} /> : null
             )}
+
+            {/* linear trendlines (dashed), clipped to the plot area */}
+            <g clipPath={`url(#${uid}-plot)`}>
+              {series.map((s, si) => {
+                const t = trends[si];
+                if (!t || n < 2) return null;
+                const focus = s.trend === 'focus';
+                return (
+                  <line
+                    key={`t${si}`}
+                    x1={x(0)}
+                    y1={y(t.start)}
+                    x2={x(n - 1)}
+                    y2={y(t.end)}
+                    stroke={focus ? darken(s.color, 0.35) : s.color}
+                    strokeWidth={focus ? 2.2 : 1.6}
+                    strokeOpacity={focus ? 0.95 : 0.8}
+                    strokeDasharray="6 4"
+                    strokeLinecap="round"
+                  />
+                );
+              })}
+            </g>
             {series.map((s, si) => (
               <path
                 key={`l${si}`}
@@ -206,7 +247,7 @@ export function TrendChart({ series, legend = false }: { series: ChartSeries[]; 
             ))}
 
             {/* dots on every day point so users can easily spot daily trends */}
-            {series.map((s, si) => (
+            {showDots && series.map((s, si) => (
               <g key={`dots-${si}`}>
                 {s.points.map((p, i) => {
                   if (p.value === null) return null;

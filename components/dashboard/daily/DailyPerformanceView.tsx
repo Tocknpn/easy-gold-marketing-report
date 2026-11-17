@@ -26,6 +26,40 @@ const TEAL = '#0891b2';
 /* ------------------------------------------------------------------ */
 /* small layout helpers                                                */
 /* ------------------------------------------------------------------ */
+const CHART_RANGES = [30, 60, 90] as const;
+type ChartRange = (typeof CHART_RANGES)[number];
+const DEFAULT_RANGE: ChartRange = 30;
+
+/** 30D / 60D / 90D segmented control for the trend charts. */
+function RangeToggle({ value, onChange }: { value: ChartRange; onChange: (v: ChartRange) => void }) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label="Chart range"
+      className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5 shadow-2xs"
+    >
+      {CHART_RANGES.map((r) => {
+        const active = r === value;
+        return (
+          <button
+            key={r}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            title={`Last ${r} days`}
+            onClick={() => onChange(r)}
+            className={`px-2 py-0.5 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
+              active ? 'bg-[#0c53ac] text-white shadow-2xs' : 'text-slate-600 hover:text-[#0c4ca3] hover:bg-white'
+            }`}
+          >
+            {r}D
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function Panel({
   no,
   title,
@@ -283,6 +317,7 @@ function MtdVsLastMonth({ data }: { data: RunRateComparisonPayload }) {
 export function DailyPerformanceView({ onBack }: { onBack?: () => void } = {}) {
   const { rows, status, updatedAt, reload } = useLiveDailyMetrics();
   const [picked, setPicked] = useState<string | null>(null);
+  const [range, setRange] = useState<ChartRange>(DEFAULT_RANGE);
   const [now, setNow] = useState<Date>(() => new Date());
 
   // targets: same source as the Business Target report
@@ -310,6 +345,13 @@ export function DailyPerformanceView({ onBack }: { onBack?: () => void } = {}) {
     return () => clearTimeout(t);
   }, [picked]);
 
+  // Same for the chart range: a longer range goes back to the default 30 days.
+  useEffect(() => {
+    if (range === DEFAULT_RANGE) return;
+    const t = setTimeout(() => setRange(DEFAULT_RANGE), IDLE_RESET_MS);
+    return () => clearTimeout(t);
+  }, [range]);
+
   const map = useMemo(() => toDailyMap(rows), [rows]);
   const firstDate = rows.length ? String(rows[0].date_id).slice(0, 10) : null;
   const latestDate = rows.length ? String(rows[rows.length - 1].date_id).slice(0, 10) : null;
@@ -320,11 +362,11 @@ export function DailyPerformanceView({ onBack }: { onBack?: () => void } = {}) {
     if (!selected) return null;
     const keys: DailyMetricKey[] = ['new_customers', 'buy_transactions', 'sell_transactions'];
     const [nc, buy, sell] = keys.map((k) => ({
-      points: buildSeries(map, selected, k, 30),
+      points: buildSeries(map, selected, k, range),
       cmp: buildCompare(map, selected, k),
     }));
     return { nc, buy, sell };
-  }, [map, selected]);
+  }, [map, selected, range]);
 
   const runRate = useMemo(() => {
     if (!selected) return null;
@@ -417,6 +459,8 @@ export function DailyPerformanceView({ onBack }: { onBack?: () => void } = {}) {
                   <ChevronRight className="w-3.5 h-3.5" />
                 </button>
 
+                <RangeToggle value={range} onChange={setRange} />
+
                 {!isLatest && (
                   <button
                     type="button"
@@ -449,13 +493,15 @@ export function DailyPerformanceView({ onBack }: { onBack?: () => void } = {}) {
               </div>
               {/* Bottom: full-width daily trend chart */}
               <div className="flex-1 min-h-0 pt-1">
-                <TrendChart series={[{ name: 'New Register', color: TEAL, points: series.nc.points, area: true }]} />
+                <TrendChart
+                  series={[{ name: 'New Register', color: TEAL, points: series.nc.points, area: true, trend: 'focus' }]}
+                />
               </div>
             </div>
           </Panel>
 
           {/* 2. Buy & Sell */}
-          <Panel no={2} title="Buy & Sell Transactions" hint="Last 30 days">
+          <Panel no={2} title="Buy & Sell Transactions" hint={<RangeToggle value={range} onChange={setRange} />}>
             <div className="h-full grid grid-cols-[minmax(0,0.86fr)_minmax(0,1.14fr)] gap-[0.8em] min-h-0">
               <div className="flex flex-col justify-between min-h-0 gap-[0.55em]">
                 {/* Buy section card container */}
@@ -486,8 +532,8 @@ export function DailyPerformanceView({ onBack }: { onBack?: () => void } = {}) {
                 <TrendChart
                   legend
                   series={[
-                    { name: 'Buy', color: BRAND, points: series.buy.points, area: true },
-                    { name: 'Sell', color: GOLD, points: series.sell.points },
+                    { name: 'Buy', color: BRAND, points: series.buy.points, area: true, trend: true },
+                    { name: 'Sell', color: GOLD, points: series.sell.points, trend: true },
                   ]}
                 />
               </div>
