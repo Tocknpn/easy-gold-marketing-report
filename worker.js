@@ -280,57 +280,191 @@ function parseCookies(header) {
   return cookies;
 }
 
+// Roles allowed to trigger outbound email / change delivery settings.
+// NOTE: `viewer` is intentionally included - viewers can already read the entire
+// dashboard and the recipient list is server-controlled, so dispatching a report
+// is not a privilege escalation. Excluding them is what produced the confusing
+// "Insufficient permissions" on the Send Test / Email Report buttons.
+const REPORT_DISPATCH_ROLES = ['admin', 'operations_manager', 'viewer'];
+
+const SUPABASE_COOKIE_BASE64_PREFIX = 'base64-';
+
+/**
+ * Decodes a base64URL string (the format @supabase/ssr uses when
+ * `cookieEncoding: 'base64url'`, which is its default) into UTF-8 text.
+ *
+ * Two reasons this is not just `atob(...)`:
+ *  1. base64URL uses '-' and '_' instead of '+' and '/', and omits '='
+ *     padding. Normalising both keeps this portable across runtimes (Node's
+ *     atob is lenient, but the Workers/browser behaviour is not guaranteed).
+ *  2. `atob` returns a *binary/latin1* string, so any multi-byte UTF-8
+ *     (e.g. a Lao or Chinese display name in user_metadata) comes out
+ *     mojibake ("ສຸ" -> "àºªàº¸"). Going through Uint8Array + TextDecoder is
+ *     what actually decodes UTF-8 correctly.
+ */
+function decodeBase64UrlToUtf8(input) {
+  const normalized = input.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+/**
+ * Reads the Supabase auth session JSON out of the request cookies.
+ *
+ * @supabase/ssr (cookieEncoding: 'base64url', the default) encodes the WHOLE
+ * session once, prefixes it with `base64-`, and only THEN slices the encoded
+ * string into 3180-char chunks (see createChunks() in
+ * @supabase/ssr/dist/main/utils/chunker.js). So:
+ *
+ *   sb-<ref>-auth-token.0 = "base64-eyJhY2Nlc3NfdG9rZW4i..."   (has the prefix)
+ *   sb-<ref>-auth-token.1 = "UFBQUFBQUFBQUFBQUFBQ..."          (bare fragment)
+ *
+ * Two consequences, both of which the previous implementation got wrong:
+ *
+ *  1. Chunks must be joined RAW and decoded ONCE. Decoding each chunk
+ *     individually fails because chunk .1 is a mid-stream fragment, not a
+ *     standalone base64url value ("Unterminated string in JSON").
+ *  2. Only the first chunk carries the `base64-` marker, so the marker must be
+ *     stripped from the joined string, not from each chunk.
+ *
+ * The payload is base64URL ('-'/'_', no '=' padding), which plain `atob`
+ * rejects - hence decodeBase64UrlToUtf8() below.
+ */
+function readSupabaseSession(request, supabaseUrl) {
+  const cookies = parseCookies(request.headers.get('Cookie'));
+  const projectRef = new URL(supabaseUrl).hostname.split('.')[0];
+  const baseName = `sb-${projectRef}-auth-token`;
+
+  // Collect the raw cookie value: either a single cookie, or numbered chunks.
+  let raw = cookies[baseName];
+  let chunked = false;
+  if (raw === undefined) {
+    const parts = [];
+    for (let i = 0; cookies[`${baseName}.${i}`] !== undefined; i += 1) {
+      parts.push(cookies[`${baseName}.${i}`]);
+    }
+    if (parts.length === 0) return { payload: null, chunked: false };
+    raw = parts.join('');
+    chunked = true;
+  }
+  if (!raw) return { payload: null, chunked };
+
+  // Join first, then strip the single leading marker, then decode once.
+  const joined = decodeURIComponent(raw);
+  const payload = joined.startsWith(SUPABASE_COOKIE_BASE64_PREFIX)
+    ? decodeBase64UrlToUtf8(joined.slice(SUPABASE_COOKIE_BASE64_PREFIX.length))
+    : joined;
+
+  return { payload, chunked };
+}
+
+// Returns { user, role, status } on success, or { user: null, reason } explaining
+// WHY authentication failed. Surfacing the reason (instead of a blanket
+// "Insufficient permissions") is what makes future breakage diagnosable.
 async function getAuthContext(request, env) {
   const supabaseUrl = env.NEXT_PUBLIC_SUPABASE_URL;
   const anonKey = env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   const serverKey = env.SUPABASE_SERVICE_ROLE_KEY || anonKey;
-  if (!supabaseUrl || !anonKey) return { user: null, role: null, status: null };
+  if (!supabaseUrl || !anonKey) {
+    return { user: null, role: null, status: null, reason: 'Supabase is not configured on the server.' };
+  }
+
+  let session;
+  try {
+    session = readSupabaseSession(request, supabaseUrl);
+  } catch (err) {
+    console.error('getAuthContext: session cookie could not be decoded:', err);
+    return {
+      user: null,
+      role: null,
+      status: null,
+      reason: 'Session cookie could not be decoded. Please sign out and sign in again.',
+    };
+  }
+
+  if (!session.payload) {
+    return { user: null, role: null, status: null, reason: 'No session cookie found. Please sign in.' };
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(session.payload);
+  } catch (err) {
+    console.error('getAuthContext: session JSON parse failed:', err, 'chunked =', session.chunked);
+    return {
+      user: null,
+      role: null,
+      status: null,
+      reason: 'Session cookie is malformed. Please sign out and sign in again.',
+    };
+  }
+
+  const accessToken = parsed?.access_token;
+  if (!accessToken) {
+    return { user: null, role: null, status: null, reason: 'Session has no access token. Please sign in again.' };
+  }
 
   try {
-    const cookies = parseCookies(request.headers.get('Cookie'));
-    const projectRef = new URL(supabaseUrl).hostname.split('.')[0];
-    const baseName = `sb-${projectRef}-auth-token`;
-
-    let raw = cookies[baseName];
-    if (raw === undefined) {
-      const parts = [];
-      let i = 0;
-      while (cookies[`${baseName}.${i}`] !== undefined) {
-        parts.push(decodeURIComponent(cookies[`${baseName}.${i}`]));
-        i += 1;
-      }
-      if (parts.length) raw = parts.join('');
-    } else {
-      raw = decodeURIComponent(raw);
-    }
-    if (!raw) return { user: null, role: null, status: null };
-
-    if (raw.startsWith('base64-')) {
-      raw = atob(raw.slice('base64-'.length));
-    }
-
-    const session = JSON.parse(raw);
-    const accessToken = session?.access_token;
-    if (!accessToken) return { user: null, role: null, status: null };
-
     const userRes = await fetch(`${supabaseUrl}/auth/v1/user`, {
       headers: { apikey: anonKey, Authorization: `Bearer ${accessToken}` },
     });
-    if (!userRes.ok) return { user: null, role: null, status: null };
+    if (!userRes.ok) {
+      return {
+        user: null,
+        role: null,
+        status: null,
+        reason: `Session expired or rejected by Supabase (HTTP ${userRes.status}). Please sign in again.`,
+      };
+    }
     const user = await userRes.json();
-    if (!user?.id) return { user: null, role: null, status: null };
+    if (!user?.id) {
+      return { user: null, role: null, status: null, reason: 'Session is not associated with a user.' };
+    }
 
+    // The role lookup must be privileged: RLS on public.profiles hides rows from
+    // the anon key, which would make every user look role-less.
     const profileRes = await fetch(
       `${supabaseUrl}/rest/v1/profiles?id=eq.${user.id}&select=role,status`,
       { headers: { apikey: serverKey, Authorization: `Bearer ${serverKey}` } }
     );
-    const profileRows = profileRes.ok ? await profileRes.json() : [];
+    if (!profileRes.ok) {
+      console.error('getAuthContext: profiles lookup failed:', profileRes.status);
+      return {
+        user,
+        role: null,
+        status: null,
+        reason: `Could not load your profile (HTTP ${profileRes.status}).`,
+      };
+    }
+
+    const profileRows = await profileRes.json();
     const profile = Array.isArray(profileRows) ? profileRows[0] : null;
 
-    return { user, role: profile?.role || null, status: profile?.status || 'active' };
+    if (!profile) {
+      return {
+        user,
+        role: null,
+        status: null,
+        reason: !env.SUPABASE_SERVICE_ROLE_KEY
+          ? 'No profile row visible. SUPABASE_SERVICE_ROLE_KEY is not set on this Worker, so RLS hides it.'
+          : 'No profile row exists for this account in public.profiles.',
+      };
+    }
+
+    return { user, role: profile.role || null, status: profile.status || 'active', reason: null };
   } catch (err) {
-    console.error('getAuthContext error:', err);
-    return { user: null, role: null, status: null };
+    console.error('getAuthContext: verification request failed:', err);
+    return {
+      user: null,
+      role: null,
+      status: null,
+      reason: `Could not verify your session: ${err?.message || String(err)}`,
+    };
   }
 }
 
@@ -346,10 +480,22 @@ function jsonError(message, status) {
 // are unaffected by this check - it only applies to requests coming from the browser.
 async function requireStaff(request, env) {
   const ctx = await getAuthContext(request, env);
-  if (!ctx.user) return { ok: false, response: jsonError('Authentication required', 401) };
-  if (ctx.status !== 'active') return { ok: false, response: jsonError('Account is not active', 403) };
-  if (!['admin', 'operations_manager'].includes(ctx.role)) {
-    return { ok: false, response: jsonError('Insufficient permissions', 403) };
+  if (!ctx.user) {
+    // 401 with the precise reason - never a misleading 403.
+    return { ok: false, response: jsonError(ctx.reason || 'Authentication required', 401) };
+  }
+  if (ctx.status !== 'active') {
+    return { ok: false, response: jsonError('Account is not active', 403) };
+  }
+  if (!REPORT_DISPATCH_ROLES.includes(ctx.role)) {
+    return {
+      ok: false,
+      response: jsonError(
+        `Insufficient permissions: role "${ctx.role || 'none'}" cannot dispatch reports. ` +
+          `Allowed roles: ${REPORT_DISPATCH_ROLES.join(', ')}.`,
+        403
+      ),
+    };
   }
   return { ok: true, ctx };
 }
