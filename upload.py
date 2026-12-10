@@ -57,6 +57,12 @@ RESET = "\033[0m"
 SUPABASE_URL = ""
 SUPABASE_KEY = ""
 
+# Optional Google Apps Script upload-alert configuration.
+# Scheduler installations that already keep Supabase credentials in this file
+# can paste their Web App URL and matching Code.gs secret here as well.
+GOOGLE_APPS_SCRIPT_URL = ""
+UPLOAD_ALERT_TOKEN = ""
+
 # Default Excel folder path and batch size
 DEFAULT_DATA_FOLDER = r"D:\Monthly Data"
 DEFAULT_BATCH_SIZE = 250
@@ -136,8 +142,8 @@ def get_upload_alert_config():
             env.update(load_env_file(p))
 
     return (
-        os.environ.get("GOOGLE_APPS_SCRIPT_URL") or env.get("GOOGLE_APPS_SCRIPT_URL"),
-        os.environ.get("UPLOAD_ALERT_TOKEN") or env.get("UPLOAD_ALERT_TOKEN"),
+        GOOGLE_APPS_SCRIPT_URL.strip() or os.environ.get("GOOGLE_APPS_SCRIPT_URL") or env.get("GOOGLE_APPS_SCRIPT_URL"),
+        UPLOAD_ALERT_TOKEN.strip() or os.environ.get("UPLOAD_ALERT_TOKEN") or env.get("UPLOAD_ALERT_TOKEN"),
     )
 
 

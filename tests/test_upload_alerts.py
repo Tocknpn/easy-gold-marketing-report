@@ -30,6 +30,21 @@ class AlertHandler(http.server.BaseHTTPRequestHandler):
 
 
 class UploadAlertTests(unittest.TestCase):
+    def test_direct_alert_constants_override_environment_configuration(self):
+        """Fails if a scheduler using in-file credentials cannot configure alerts in upload.py."""
+        original_url = upload.GOOGLE_APPS_SCRIPT_URL
+        original_token = upload.UPLOAD_ALERT_TOKEN
+        try:
+            upload.GOOGLE_APPS_SCRIPT_URL = "https://script.google.com/macros/s/direct/exec"
+            upload.UPLOAD_ALERT_TOKEN = "direct-token"
+            self.assertEqual(
+                upload.get_upload_alert_config(),
+                ("https://script.google.com/macros/s/direct/exec", "direct-token"),
+            )
+        finally:
+            upload.GOOGLE_APPS_SCRIPT_URL = original_url
+            upload.UPLOAD_ALERT_TOKEN = original_token
+
     def test_sends_alert_message_and_private_token_to_configured_endpoint(self):
         """Fails if the scheduler cannot deliver a useful alert to Apps Script."""
         with socketserver.TCPServer(("127.0.0.1", 0), AlertHandler) as server:
