@@ -128,6 +128,52 @@ def get_supabase_credentials(cli_url=None, cli_key=None):
     return sb_url, sb_key
 
 
+def get_upload_alert_config():
+    """Read optional Google Apps Script alert settings without exposing secrets in logs."""
+    env = {}
+    for p in [ENV_FILE, ENV_LOCAL_FILE]:
+        if os.path.exists(p):
+            env.update(load_env_file(p))
+
+    return (
+        os.environ.get("GOOGLE_APPS_SCRIPT_URL") or env.get("GOOGLE_APPS_SCRIPT_URL"),
+        os.environ.get("UPLOAD_ALERT_TOKEN") or env.get("UPLOAD_ALERT_TOKEN"),
+    )
+
+
+def send_upload_alert(subject, message, alert_url=None, alert_token=None):
+    """Send one upload-status alert through the configured Google Apps Script web app."""
+    configured_url, configured_token = get_upload_alert_config()
+    alert_url = alert_url or configured_url
+    alert_token = alert_token or configured_token
+
+    if not alert_url or not alert_token:
+        return False
+
+    payload = json.dumps({
+        "token": alert_token,
+        "subject": subject,
+        "message": message,
+    }).encode("utf-8")
+    request = urllib.request.Request(
+        alert_url,
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            result = json.loads(response.read().decode("utf-8", errors="replace") or "{}")
+        if result.get("success") is not True:
+            log("  [!] Upload alert service rejected the notification.", YELLOW)
+            return False
+        return True
+    except Exception as exc:
+        log(f"  [!] Could not send upload alert: {exc}", YELLOW)
+        return False
+
+
 def prompt_and_save_credentials():
     """Interactively ask user for credentials if not yet set in .env."""
     log("\n" + "=" * 60, YELLOW)
@@ -656,6 +702,11 @@ def main():
         help="Parse and validate files without uploading to Supabase",
     )
     parser.add_argument(
+        "--test-alert",
+        action="store_true",
+        help="Send a Google Apps Script alert test without reading files or changing Supabase",
+    )
+    parser.add_argument(
         "--resync",
         action="store_true",
         help="Re-sync and recalculate summary tables (MTD Daily & Weekly Metrics) without uploading new files",
@@ -676,6 +727,17 @@ def main():
     log("\n" + "=" * 70, CYAN, bold=True)
     log("       EASY GOLD MARKETING & BI - SUPABASE UPLOAD ENGINE        ", CYAN, bold=True)
     log("=" * 70, CYAN, bold=True)
+
+    if args.test_alert:
+        sent = send_upload_alert(
+            "Easy Gold Upload Alerts — scheduler test",
+            "Success. This scheduler device can send Easy Gold upload alerts. No files or Supabase data were changed."
+        )
+        if sent:
+            log("[+] Test alert email sent.", GREEN, bold=True)
+            sys.exit(0)
+        log("[!] Test alert failed. Check GOOGLE_APPS_SCRIPT_URL and UPLOAD_ALERT_TOKEN in .env.", RED, bold=True)
+        sys.exit(1)
 
     # 1. Connect to Supabase unless --dry-run
     sb_url, sb_key = None, None
@@ -747,6 +809,7 @@ def main():
 
     total_uploaded_rows = 0
     all_dates = set()
+    failed_files = []
     start_total_time = time.time()
 
     for idx, (fpath, fname, mtime) in enumerate(files_to_process, start=1):
@@ -757,6 +820,7 @@ def main():
             rows, distinct_dates = parse_excel_file(fpath)
         except Exception as e:
             log(f"    [!] Error parsing '{fname}': {e}", RED, bold=True)
+            failed_files.append(f"{fname}\nError: {e}")
             continue
 
         row_count = len(rows)
@@ -809,6 +873,9 @@ def main():
             log(f"    [+] '{fname}' completed in {f_duration:.1f}s ({row_count:,} rows).", GREEN, bold=True)
         else:
             log(f"    [!] '{fname}' encountered errors during upload.", RED, bold=True)
+            failed_files.append(
+                f"{fname}\nDates: {dates_str}\nError: One or more Supabase upload batches failed."
+            )
 
     total_duration = time.time() - start_total_time
 
@@ -833,6 +900,29 @@ def main():
         log(f"  • Supabase Table     : public.monthly_data")
         log(f"  • Executive Status   : ALL SYSTEMS SYNCHRONIZED", GREEN, bold=True)
     log("=" * 70 + "\n", GREEN, bold=True)
+
+    if not args.dry_run:
+        if failed_files:
+            subject = "Easy Gold Upload FAILED"
+            message = (
+                "One or more scheduled upload files failed.\n\n"
+                + "\n\n".join(failed_files)
+                + "\n\nReview the failed file before retrying. If overwrite mode was used, inspect its dates before retrying."
+            )
+            if send_upload_alert(subject, message):
+                log("  [+] Failure alert email sent.", GREEN)
+        elif total_uploaded_rows > 0:
+            date_range = f"{min(all_dates)} to {max(all_dates)}" if all_dates else "N/A"
+            subject = f"Easy Gold Upload completed — {total_uploaded_rows:,} rows"
+            message = (
+                "Easy Gold scheduled upload completed successfully.\n\n"
+                f"Files processed: {len(files_to_process)}\n"
+                f"Rows uploaded: {total_uploaded_rows:,}\n"
+                f"Dates covered: {date_range}\n"
+                f"Duration: {total_duration:.1f} seconds"
+            )
+            if send_upload_alert(subject, message):
+                log("  [+] Success alert email sent.", GREEN)
 
 
 if __name__ == "__main__":
