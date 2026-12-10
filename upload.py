@@ -435,6 +435,8 @@ def parse_excel_file(file_path):
             if "bank_invoice_number" in hmap
             else None
         )
+        if invoice_val and invoice_val.lower() in ("-", "none", "null", "n/a"):
+            invoice_val = None
         status_val = str(row[hmap["status"]] or "ສໍາເລັດ").strip() if "status" in hmap else "ສໍາເລັດ"
         branch_val = str(row[hmap["branch"]] or "-").strip() if "branch" in hmap else "-"
 

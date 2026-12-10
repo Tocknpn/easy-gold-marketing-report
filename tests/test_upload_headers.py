@@ -66,6 +66,23 @@ class HeaderMappingTests(unittest.TestCase):
         self.assertEqual(records[0]["bank"], "BCEL")
         self.assertEqual(records[0]["bank_invoice_number"], "FT263344P7MQ")
 
+    def test_parser_converts_blank_invoice_placeholder_to_null(self):
+        """Fails if the export's '-' placeholder is stored as an invoice value."""
+        csv_data = (
+            "Customer Name,Transaction Type,Bank Invoice Number,Gold Weight,Date,Bank\n"
+            "Noy,SALE_GOLD,-,0.7134,2026-11-29 23:52:00,BCEL\n"
+        )
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", encoding="utf-8", delete=False) as f:
+            f.write(csv_data)
+            file_path = f.name
+
+        try:
+            records, _ = upload.parse_excel_file(file_path)
+        finally:
+            pathlib.Path(file_path).unlink(missing_ok=True)
+
+        self.assertIsNone(records[0]["bank_invoice_number"])
+
 
 if __name__ == "__main__":
     unittest.main()
