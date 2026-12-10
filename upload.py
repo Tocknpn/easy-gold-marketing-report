@@ -54,17 +54,17 @@ RESET = "\033[0m"
 # SUPABASE_URL = "https://your-project-id.supabase.co"
 # SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
 #
-SUPABASE_URL = ""
-SUPABASE_KEY = ""
+SUPABASE_URL = "https://wlufvvawlbyvpyaubzph.supabase.co"
+SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndsdWZ2dmF3bGJ5dnB5YXVienBoIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc5MTg1MDY0MSwiZXhwIjoyMTA3NDI2NjQxfQ.CN2Omnb-aAuxAW80EqFZubEZhilRdOlwHg8VzPn2AHk"
 
 # Optional Google Apps Script upload-alert configuration.
 # Scheduler installations that already keep Supabase credentials in this file
 # can paste their Web App URL and matching Code.gs secret here as well.
-GOOGLE_APPS_SCRIPT_URL = ""
-UPLOAD_ALERT_TOKEN = ""
+GOOGLE_APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxysoXFZjgUo7TLHchWvobRRPuYGu13gVsDXnZYQXfJ0jd2I6nIfG1A5bZDZ3kJHgiS/exec"
+UPLOAD_ALERT_TOKEN = "easygold-alert-secret-2026-abc123"
 
 # Default Excel folder path and batch size
-DEFAULT_DATA_FOLDER = r"D:\Monthly Data"
+DEFAULT_DATA_FOLDER = r"D:\Tock Daily Upload"
 DEFAULT_BATCH_SIZE = 250
 HISTORY_FILE = ".upload_history.json"
 ENV_FILE = ".env"
