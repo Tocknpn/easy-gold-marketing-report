@@ -237,20 +237,6 @@ def parse_date_value(v):
     return s
 
 
-def map_headers(raw_headers):
-    """
-    Map raw Lao or English Excel headers to Supabase column names:
-    - no
-    - customer_name
-    - phone
-    - transaction_type
-    - bank
-    - gold_weight
-    - total_amount
-    - status
-    - branch
-    - created_at
-    """
 def clean_float(val, default=0.0):
     """Safely converts string, numeric, or comma-formatted numbers to float."""
     if val is None:
@@ -262,6 +248,44 @@ def clean_float(val, default=0.0):
         return float(s) if s else default
     except (ValueError, TypeError):
         return default
+
+
+def classify_header(raw_header):
+    """Classify unambiguous modern export headers before legacy aliases."""
+    if raw_header is None:
+        return None
+
+    header = str(raw_header).strip().lower()
+    if not header:
+        return None
+
+    # This must precede the generic Bank match so invoice values cannot replace banks.
+    if any(alias in header for alias in (
+        "bank invoice", "bank_invoice", "invoice number", "invoice no", "invoice #",
+        "receipt number", "receipt no", "ໃບບິນ", "ເລກບິນ", "ເລກໃບ",
+    )):
+        return "bank_invoice_number"
+    if "ທະນາຄານ" in header or header in ("bank", "payment bank"):
+        return "bank"
+    if "ສາຂາ" in header or header == "branch":
+        return "branch"
+    if header in ("date", "created at", "created_at", "request date", "time"):
+        return "created_at"
+    if header in ("customer name", "customer_name", "full name"):
+        return "customer_name"
+    if header in ("transaction type", "transaction_type", "type"):
+        return "transaction_type"
+    if header in ("gold weight", "gold_weight", "weight", "grams", "gram"):
+        return "gold_weight"
+    if header in ("total amount", "total_amount", "amount", "value"):
+        return "total_amount"
+    if header in ("phone", "phone number", "tel", "telephone"):
+        return "phone"
+    if header in ("no", "seq", "id", "#"):
+        return "no"
+    if header == "status":
+        return "status"
+    return None
 
 
 def map_headers(raw_headers):
@@ -285,6 +309,16 @@ def map_headers(raw_headers):
         if raw is None:
             continue
         h = str(raw).strip().lower()
+
+        modern_field = classify_header(raw)
+        if modern_field:
+            if modern_field in mapping:
+                raise ValueError(
+                    f"Duplicate mapping for '{modern_field}': columns {mapping[modern_field] + 1} and {idx + 1}. "
+                    "Rename the duplicate export header before uploading."
+                )
+            mapping[modern_field] = idx
+            continue
 
         # no
         if "ລຳດັບ" in h or h in ("no", "seq", "id", "#"):
@@ -347,6 +381,11 @@ def parse_excel_file(file_path):
         close_wb = wb.close
 
     hmap = map_headers(header_row)
+    detected_mapping = ", ".join(
+        f"{field} <- column {index + 1} ({header_row[index]})"
+        for field, index in sorted(hmap.items(), key=lambda item: item[1])
+    )
+    log(f"    Header mapping: {detected_mapping}", DIM)
 
     required = ["customer_name", "transaction_type", "created_at", "gold_weight"]
     missing = [r for r in required if r not in hmap]
@@ -391,6 +430,11 @@ def parse_excel_file(file_path):
         phone_num = str(row[hmap["phone"]] or "").strip() if "phone" in hmap else ""
         tx_type = str(row[hmap["transaction_type"]] or "BUY_GOLD").strip()
         bank_val = str(row[hmap["bank"]] or "-").strip() if "bank" in hmap else "-"
+        invoice_val = (
+            str(row[hmap["bank_invoice_number"]] or "").strip()
+            if "bank_invoice_number" in hmap
+            else None
+        )
         status_val = str(row[hmap["status"]] or "ສໍາເລັດ").strip() if "status" in hmap else "ສໍາເລັດ"
         branch_val = str(row[hmap["branch"]] or "-").strip() if "branch" in hmap else "-"
 
@@ -409,6 +453,7 @@ def parse_excel_file(file_path):
             "phone": phone_num,
             "transaction_type": tx_type,
             "bank": bank_val,
+            "bank_invoice_number": invoice_val or None,
             "gold_weight": wt_val,
             "total_amount": amt_val,
             "status": status_val,

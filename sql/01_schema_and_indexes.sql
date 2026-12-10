@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS public.monthly_data (
     phone VARCHAR(32) NOT NULL,
     transaction_type VARCHAR(64) NOT NULL, -- BUY_GOLD, SALE_GOLD, OPEN_ACCOUNT, WITHDRAW_GOLD, MARKETHUB_WITHDRAW, REFUND
     bank VARCHAR(64),                      -- BCEL, LDB, JDB, UMONEY, MMONEY, etc.
+    bank_invoice_number TEXT,              -- External bank settlement/invoice reference
     gold_weight NUMERIC(12, 4) NOT NULL DEFAULT 0, -- Weight in grams
     total_amount NUMERIC(18, 2) NOT NULL DEFAULT 0, -- Amount in Lao Kip (LAK)
     status VARCHAR(32) NOT NULL DEFAULT 'ສໍາເລັດ',  -- 'ສໍາເລັດ' (Completed), 'ປະຕິເສດ' (Failed)
