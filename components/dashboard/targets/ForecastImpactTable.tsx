@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Scale } from 'lucide-react';
+import { ChevronDown, Scale } from 'lucide-react';
 import type { MtdForecastMethod } from '@/lib/types/mtd.types';
 import type { RunRateComparisonPayload } from '@/lib/types/target.types';
 import {
@@ -43,17 +43,19 @@ export function ForecastImpactTable({ data, estimates, selected }: ForecastImpac
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-300/80 shadow-xs p-3.5 sm:p-4 space-y-2.5">
-      <div className="flex items-center justify-between flex-wrap gap-2">
-        <div className="flex items-center gap-2 text-sm font-black text-slate-900">
+    <details className="group bg-white rounded-2xl border border-slate-300/80 shadow-xs p-3.5 sm:p-4">
+      <summary className="flex items-center justify-between flex-wrap gap-2 cursor-pointer list-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0c4ca3] focus-visible:ring-offset-2 rounded-lg">
+        <span className="flex items-center gap-2 text-sm font-black text-slate-900">
           <Scale className="w-4 h-4 text-[#0c4ca3]" />
           <span>Forecast style impact: Est. Target Hit %</span>
-        </div>
+        </span>
         <span className="text-[11px] font-semibold text-slate-500">
           {data.current_month_label} {data.current_year}, as of day {data.days_elapsed}
           {methods.length === 1 && ' · other styles appear once sql/65 is deployed'}
         </span>
-      </div>
+        <ChevronDown aria-hidden="true" className="w-4 h-4 text-slate-400 transition-transform group-open:rotate-180" />
+      </summary>
+      <div className="pt-2.5 space-y-2.5">
       <div className="overflow-x-auto -mx-1">
         <table className="w-full text-xs min-w-[520px]">
           <thead>
@@ -102,6 +104,7 @@ export function ForecastImpactTable({ data, estimates, selected }: ForecastImpac
         Green ≥ 100% · Amber 90–99% · Red &lt; 90%. Spread = how far the styles disagree; a big spread means the
         month-end call is uncertain.
       </p>
-    </div>
+      </div>
+    </details>
   );
 }

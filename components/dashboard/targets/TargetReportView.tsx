@@ -350,9 +350,6 @@ export function TargetReportView() {
             </div>
           }
         />
-        {!isLoadingLive && showEst && (
-          <ForecastImpactTable data={tgtData} estimates={tgtEstimates} selected={tgtActiveMethod} />
-        )}
       </section>
 
       {/* ==================================================================== */}
@@ -459,6 +456,10 @@ export function TargetReportView() {
           <ClassicRunRateTables data={rrData} />
         )}
       </section>
+
+      {!isLoadingLive && showEst && (
+        <ForecastImpactTable data={tgtData} estimates={tgtEstimates} selected={tgtActiveMethod} />
+      )}
     </div>
   );
 }
