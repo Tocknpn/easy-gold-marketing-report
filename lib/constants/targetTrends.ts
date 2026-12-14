@@ -18,6 +18,7 @@ export function buildTargetTrends(year: number, targets: MonthlyMarketingTarget[
 
   const daysInYear = getDaysInMonth(year, 2) === 29 ? 366 : 365;
   let elapsed = 0;
+  const closedTotals: Record<string, number> = {};
   const months = MONTH_NAMES.map((name, i) => {
     const days = getDaysInMonth(year, i + 1);
     const day = i === latest ? lastDays[i] : days;
@@ -29,10 +30,14 @@ export function buildTargetTrends(year: number, targets: MonthlyMarketingTarget[
       const annual = report.ytd_tracking.metrics.find(a => a.id === m.id)!;
       const priorPlan = plan.reduce((sum, t) => t.month <= i ? sum + Number(t[fields[m.id]]) : sum, 0);
       const due = m.target * day / days;
+      // Project only the open month. Prior months stay at their recorded totals.
+      const estimate = day < days ? Math.round(m.actual * (days / day)) : null;
+      const runningEstimate = estimate == null ? null : (closedTotals[m.id] ?? 0) + estimate;
+      if (day === days) closedTotals[m.id] = annual.ytd_actual;
       return {
         id: m.id, label: m.label,
-        monthly: { actual: m.actual, target: m.target, due },
-        yearly: { actual: annual.ytd_actual, target: annual.ytd_target, due: priorPlan + due },
+        monthly: { actual: m.actual, target: m.target, due, estimate },
+        yearly: { actual: annual.ytd_actual, target: annual.ytd_target, due: priorPlan + due, estimate: runningEstimate },
       };
     });
     return { name, day, days, metrics, pace };

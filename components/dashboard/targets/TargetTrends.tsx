@@ -12,6 +12,8 @@ const colors: Record<string, string> = {
 const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const ratio = ({ actual, target }: { actual: number; target: number }) =>
   target > 0 && Number.isFinite(actual / target) ? actual * 100 / target : null;
+const estimatedRatio = (value?: { estimate: number | null; target: number }) =>
+  value?.estimate == null ? null : ratio({ actual: value.estimate, target: value.target });
 
 interface Props {
   year: number;
@@ -52,7 +54,9 @@ export function TargetTrends({ year, targets, rows, loading }: Props) {
           {(['monthly', 'yearly'] as const).map(mode =>
             <TrendChart key={mode} {...{ data, mode, selected, focus, setMonth }} />)}
         </div>
-        <p className="text-xs text-slate-600">Plan shows the share of each target due by the selected date. For partial months, it assumes an even daily pace. Open circles show actuals so far.</p>
+        <p className="text-xs text-slate-600">Plan shows the target share due by the selected date.
+          {last.day < last.days && <> Open circles show actuals so far. Diamonds show where each metric would land on {last.days} {last.name} if this month’s average daily pace continues.</>}
+        </p>
       </>}
     </section>
   );
@@ -78,7 +82,9 @@ function TrendChart({ data, mode, selected, focus, setMonth }: {
   const series = months[latest].metrics!.filter(m => !focus || m.id === focus).map(({ id, label }) => ({
     id, label, values: months.map(month => month.metrics?.find(m => m.id === id)?.[mode]),
   }));
-  const peak = Math.max(100, ...series.flatMap(s => s.values.map(v => v && ratio(v) || 0)));
+  const peak = Math.max(100, ...series.flatMap(s => s.values.map(v =>
+    v ? Math.max(ratio(v) ?? 0, estimatedRatio(v) ?? 0) : 0)));
+  const showEstimate = active.day < active.days;
   const step = peak <= 125 ? 25 : peak <= 250 ? 50 : Math.ceil(peak / 500) * 100;
   const max = Math.ceil(peak / step) * step;
   const x = (i: number) => (i + 0.5) * 100 / 12;
@@ -91,6 +97,8 @@ function TrendChart({ data, mode, selected, focus, setMonth }: {
         {annual ? 'January to date ÷ full-year target' : 'Monthly actual ÷ monthly target'}
         <span className="inline-block ml-3 w-5 align-middle border-t-2 border-dashed border-slate-500" />
         {annual ? ' Year elapsed' : ' 100% target'}
+        {months[latest].day < months[latest].days &&
+          <span className="inline-block ml-3 font-bold text-[#0c4ca3]">◆ Est. {months[latest].days} {months[latest].name}</span>}
       </p>
       <div className="relative ml-10 h-[250px]">
         {Array.from({ length: max / step + 1 }, (_, i) => i * step).map(tick =>
@@ -121,6 +129,20 @@ function TrendChart({ data, mode, selected, focus, setMonth }: {
               });
             })}
           </svg>
+          {series.map(s => {
+            const value = s.values[latest];
+            const actual = value && ratio(value);
+            const estimate = estimatedRatio(value);
+            if (actual == null || estimate == null) return null;
+            const end = x(latest + 0.3) + '%';
+            return <g key={s.id}>
+              <line x1={x(latest) + '%'} y1={y(actual)} x2={end} y2={y(estimate)}
+                stroke={colors[s.id]} strokeWidth="2" strokeDasharray="3 2" />
+              <svg x={end} y={y(estimate)} width="1" height="1" overflow="visible">
+                <path d="M0 -5 L5 0 0 5 -5 0Z" fill={colors[s.id]} stroke="white" />
+              </svg>
+            </g>;
+          })}
           {series.map(s => s.values.map((v,i) => {
             const pct = v && ratio(v);
             if (pct == null) return null;
@@ -144,20 +166,29 @@ function TrendChart({ data, mode, selected, focus, setMonth }: {
           <span>{annual && 'Jan to '}{active.name}{active.day < active.days && ' · partial'}</span>
           <span>{pace.toFixed(1)}% of {annual ? 'year' : 'month'} elapsed</span>
         </div>
+        <div className="overflow-x-auto">
         <table className="w-full text-left text-[11px] sm:text-xs tabular-nums text-slate-800">
-          <thead className="text-slate-500"><tr><th>Metric</th><th className="text-right">Actual / target</th><th className="text-right">Plan</th><th className="text-right">Hit</th></tr></thead>
+          <thead className="text-slate-500"><tr><th>Metric</th><th className="text-right">Actual / target</th><th className="text-right">Plan</th><th className="text-right">Hit</th>
+            {showEstimate && <th className="text-right text-[#0c4ca3] pl-2">Est. {active.days} {active.name}</th>}
+          </tr></thead>
           <tbody>{series.map(s => {
             const v = s.values[selected];
             const pct = v && ratio(v);
             const plan = v && ratio({ actual: v.due, target: v.target });
+            const estimate = estimatedRatio(v);
             return <tr key={s.id}>
               <th className="py-1 font-semibold"><span className="inline-block rounded-full w-2 h-2 mr-1" style={{ background: colors[s.id] }} />{s.label}</th>
               <td className="text-right">{v ? number.format(v.actual) + ' / ' + number.format(v.target) : '—'}</td>
               <td className="text-right pl-1 text-slate-600">{plan == null ? '—' : plan.toFixed(1) + '%'}</td>
               <td className="text-right pl-1 font-bold">{pct == null ? '—' : pct.toFixed(1) + '%'}</td>
+              {showEstimate && <td className="text-right pl-2 text-[#0c4ca3]">
+                {v?.estimate != null && <span className="inline-block mr-2">{number.format(v.estimate)}</span>}
+                <strong className="inline-block min-w-[3.5rem]">{estimate == null ? '—' : estimate.toFixed(1) + '%'}</strong>
+              </td>}
             </tr>;
           })}</tbody>
         </table>
+        </div>
       </div>
     </article>
   );
