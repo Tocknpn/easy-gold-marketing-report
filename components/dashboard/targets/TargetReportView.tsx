@@ -15,6 +15,7 @@ import {
 } from '@/lib/constants/targetData';
 import { createClient } from '@/lib/supabase/client';
 import { ClassicRunRateTables } from './ClassicRunRateTables';
+import { TargetTrends } from './TargetTrends';
 import { VisualTargetTrackingCockpit } from './VisualTargetTrackingCockpit';
 import { Skeleton } from '../Skeleton';
 import { ForecastImpactTable } from './ForecastImpactTable';
@@ -351,6 +352,8 @@ export function TargetReportView() {
           }
         />
       </section>
+
+      <TargetTrends year={currentYear} rows={dailyRows} targets={targets} loading={isLoadingLive} />
 
       {/* ==================================================================== */}
       {/* SECTION 2: RUN RATE                                                  */}
