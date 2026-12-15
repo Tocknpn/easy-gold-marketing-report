@@ -2,6 +2,7 @@ import importlib.util
 import pathlib
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -11,6 +12,35 @@ SPEC.loader.exec_module(upload)
 
 
 class HeaderMappingTests(unittest.TestCase):
+    def test_bad_dry_run_exits_unsuccessfully(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / 'invalid.csv'
+            path.write_text('Bank\nBCEL\n', encoding='utf-8')
+            with patch.object(upload.sys, 'argv', ['upload.py', '--dry-run', '--force', '--file', str(path)]):
+                with self.assertRaises(SystemExit) as result:
+                    upload.main()
+                self.assertNotEqual(result.exception.code, 0)
+
+    def test_december_export(self):
+        headers = 'ລຳດັບ,ຊື່ ແລະ ນາມສະກຸນ,ເບີໂທ,ຮູບແບບທຸລະກຳ,ຜ່ານທະນາຄານ,ຊື່ບັນຊີ,ເລກບັນຊີ,ເລກບິນຈາກທະນາຄານ,ຍອດຄຳທັງໝົດ,ຖືກເປັນເງິນ(ກີບ),ສະຖານະ,ສາຂາ,ວັນທີຮ້ອງຂໍ'
+        mapping = upload.map_headers(headers.split(','))
+        self.assertEqual(mapping['bank'], 4)
+        self.assertEqual(mapping['bank_invoice_number'], 7)
+        self.assertEqual(mapping['customer_name'], 1)
+
+    def test_ambiguous_bank_column(self):
+        with self.assertRaises(ValueError):
+            upload.map_headers(['Bank', 'Bank Reference Code'])
+
+    def test_invalid_bank_rejected(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / 'test.csv'
+            for header, value in [('Bank', '202612152002679'), ('Bank', 'FT26349LVD6W'),
+                                  ('Bank', 'CN261214.2359.A69086'), ('Bank Invoice', '00123')]:
+                with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'bank'):
+                    path.write_text(f'Customer Name,Transaction Type,{header},Gold Weight,Date\nNoy,BUY_GOLD,{value},1,2026-12-14\n', encoding='utf-8')
+                    upload.parse_excel_file(path)
+
     def test_legacy_export_without_invoice_still_maps_bank(self):
         """Protects legacy daily files that have Bank but no invoice-number column."""
         headers = ["Customer Name", "Phone", "Transaction Type", "Bank", "Gold Weight", "Date"]

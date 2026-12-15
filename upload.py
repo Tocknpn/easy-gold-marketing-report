@@ -307,7 +307,7 @@ def classify_header(raw_header):
     if raw_header is None:
         return None
 
-    header = str(raw_header).strip().lower()
+    header = re.sub(r'[\s_-]+', ' ', str(raw_header).strip().lower()).strip()
     if not header:
         return None
 
@@ -317,8 +317,10 @@ def classify_header(raw_header):
         "receipt number", "receipt no", "ໃບບິນ", "ເລກບິນ", "ເລກໃບ",
     )):
         return "bank_invoice_number"
-    if "ທະນາຄານ" in header or header in ("bank", "payment bank"):
+    if header in ('bank', 'payment bank', 'bank name', 'ທະນາຄານ', 'ຜ່ານທະນາຄານ', 'ຊື່ທະນາຄານ'):
         return "bank"
+    if 'bank' in header or 'ທະນາຄານ' in header:
+        raise ValueError(f'Ambiguous bank header: {header}')
     if "ສາຂາ" in header or header == "branch":
         return "branch"
     if header in ("date", "created at", "created_at", "request date", "time"):
@@ -350,6 +352,7 @@ def map_headers(raw_headers):
     - phone
     - transaction_type
     - bank
+    - bank_invoice_number
     - gold_weight
     - total_amount
     - status
@@ -361,6 +364,9 @@ def map_headers(raw_headers):
         if raw is None:
             continue
         h = str(raw).strip().lower()
+        # Account holder and account number are not customer or bank fields.
+        if 'ບັນຊີ' in h or 'account' in h:
+            continue
 
         modern_field = classify_header(raw)
         if modern_field:
@@ -377,6 +383,8 @@ def map_headers(raw_headers):
             mapping["no"] = idx
         # customer_name
         elif "ຊື່" in h or "name" in h:
+            if 'customer_name' in mapping:
+                raise ValueError('Duplicate mapping for customer_name')
             mapping["customer_name"] = idx
         # phone
         elif "ເບີ" in h or "ໂທ" in h or "phone" in h or "tel" in h:
@@ -384,9 +392,6 @@ def map_headers(raw_headers):
         # transaction_type
         elif "ຮູບແບບ" in h or "ທຸລະກໍາ" in h or "type" in h:
             mapping["transaction_type"] = idx
-        # bank
-        elif "ທະນາຄານ" in h or "bank" in h:
-            mapping["bank"] = idx
         # gold_weight (Handle all Lao Unicode vowel variations, nam-nak, yod-kham, weight, grams)
         elif any(k in h for k in ("ຍອດຄໍາ", "ຍອດຄຳ", "ຍອດຄຳທັງໝົດ", "ຍອດຄໍາທັງຫມົດ", "ນ້ຳໜັກ", "ນໍ້າໜັກ", "ນ້ຳຫນັກ", "ນໍ້າຫນັກ", "ຄຳ", "ຄໍາ", "weight", "gold", "gram", "grams")):
             mapping["gold_weight"] = idx
@@ -432,14 +437,18 @@ def parse_excel_file(file_path):
             return [], set()
         close_wb = wb.close
 
-    hmap = map_headers(header_row)
+    try:
+        hmap = map_headers(header_row)
+    except ValueError:
+        close_wb()
+        raise
     detected_mapping = ", ".join(
         f"{field} <- column {index + 1} ({header_row[index]})"
         for field, index in sorted(hmap.items(), key=lambda item: item[1])
     )
     log(f"    Header mapping: {detected_mapping}", DIM)
 
-    required = ["customer_name", "transaction_type", "created_at", "gold_weight"]
+    required = ["customer_name", "transaction_type", "created_at", "gold_weight", "bank"]
     missing = [r for r in required if r not in hmap]
     if missing:
         close_wb()
@@ -481,7 +490,10 @@ def parse_excel_file(file_path):
         cust_name = str(row[hmap["customer_name"]] or "").strip()
         phone_num = str(row[hmap["phone"]] or "").strip() if "phone" in hmap else ""
         tx_type = str(row[hmap["transaction_type"]] or "BUY_GOLD").strip()
-        bank_val = str(row[hmap["bank"]] or "-").strip() if "bank" in hmap else "-"
+        bank_val = str(row[hmap['bank']] or '-').strip() or '-'
+        if re.match(r'^(?:\d{8,}|(?:FT|CN)\d{5,})', bank_val, re.IGNORECASE):
+            close_wb()
+            raise ValueError(f'Row {row_idx}: invoice-like value in bank. Check the source columns.')
         invoice_val = (
             str(row[hmap["bank_invoice_number"]] or "").strip()
             if "bank_invoice_number" in hmap
@@ -798,7 +810,7 @@ def main():
         fname = os.path.basename(fpath)
         mtime = os.path.getmtime(fpath)
 
-        if not args.force and fname in history:
+        if not args.force and not args.dry_run and fname in history:
             prev = history[fname]
             if prev.get("mtime") == mtime and prev.get("status") == "SUCCESS":
                 log(f"[*] Skipping '{fname}' (already uploaded on {prev.get('uploaded_at')}). Use --force to re-upload.", DIM)
@@ -902,7 +914,9 @@ def main():
     log(f"  • Total Rows Inserted: {total_uploaded_rows:,}")
     log(f"  • Date Range Covered : {min(all_dates) if all_dates else 'N/A'} -> {max(all_dates) if all_dates else 'N/A'}")
     log(f"  • Total Time Elapsed : {total_duration:.1f} seconds")
-    if not args.dry_run:
+    if failed_files:
+        log(f"  [!] Failed files: {len(failed_files)}", RED, bold=True)
+    elif not args.dry_run:
         log(f"  • Supabase Table     : public.monthly_data")
         log(f"  • Executive Status   : ALL SYSTEMS SYNCHRONIZED", GREEN, bold=True)
     log("=" * 70 + "\n", GREEN, bold=True)
@@ -929,6 +943,9 @@ def main():
             )
             if send_upload_alert(subject, message):
                 log("  [+] Success alert email sent.", GREEN)
+
+    if failed_files:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
